@@ -75,6 +75,29 @@ jobs:
     runs-on: ${{ matrix.target.runner }}
     steps:
       # Get the machine ready to build
+      - name: Release guard - refuse commits not on the default branch
+        # Added by the release-lockdown audit (2026-12-01). Publishing jobs must only
+        # ever ship commits that are already on the default branch. No-op on PRs.
+        if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+          TARGET: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          url="repos/$GITHUB_REPOSITORY/compare/${BASE}...${TARGET}"
+          if command -v gh >/dev/null 2>&1; then
+            status=$(gh api "$url" --jq .status)
+          else
+            status=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/$url" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+          fi
+          case "$status" in
+            identical|behind) echo "OK: $TARGET is on $BASE ($status)" ;;
+            *) echo "::error::Refusing to publish: $TARGET is not on $BASE (compare: ${status:-unknown})"; exit 1 ;;
+          esac
+
       - name: Checkout Code
         uses: actions/checkout@v7
         with:
